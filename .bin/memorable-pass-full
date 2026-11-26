@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+#
+# memorable-pass — 1Password-style memorable passphrases
+#
+#   rugby-parasail-GLITTER-monsoon#4
+#
+# Uses a local copy of the EFF long wordlist (raw "11111<TAB>abacus" format,
+# 7772 usable words, ~12.9 bits each) and draws randomness from /dev/urandom
+# with rejection sampling (no modulo bias, no $RANDOM).
+#
+# Works with macOS's stock bash 3.2 (no mapfile, no ${var^^}).
+#
+set -euo pipefail
+
+# source: https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+WORDLIST="${MEMORABLE_PASS_WORDLIST:-$HOME/.config/memorable-pass/eff_large_wordlist.txt}"
+SYMBOLS='!@#$%^&*-_=+?'
+
+words=4
+sep='-'
+count=1
+do_caps=1
+do_suffix=1
+verbose=0
+
+usage() {
+  cat <<'EOF'
+usage: memorable-pass [-n words] [-d sep] [-c count] [-CSv]
+
+  -n N   number of words            (default 4)
+  -d S   separator between words    (default -)
+  -c N   generate N passwords       (default 1)
+  -C     no capitalized word
+  -S     no symbol+digit suffix
+  -v     show entropy estimate on stderr
+  -h     this help
+
+examples:
+  memorable-pass                 rugby-parasail-GLITTER-monsoon#4
+  memorable-pass -n 6 -d . -v    six words, dot-separated, with entropy
+  memorable-pass -c 5 -CS        five plain lowercase passphrases
+EOF
+}
+
+while getopts ':n:d:c:CSvh' opt; do
+  case $opt in
+    n) words=$OPTARG ;;
+    d) sep=$OPTARG ;;
+    c) count=$OPTARG ;;
+    C) do_caps=0 ;;
+    S) do_suffix=0 ;;
+    v) verbose=1 ;;
+    h) usage; exit 0 ;;
+    :) echo "error: -$OPTARG requires an argument" >&2; exit 2 ;;
+    \?) echo "error: unknown flag -$OPTARG" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+[[ $words =~ ^[0-9]+$ && $words -ge 1 ]] || { echo "error: -n must be a positive integer" >&2; exit 2; }
+[[ $count =~ ^[0-9]+$ && $count -ge 1 ]] || { echo "error: -c must be a positive integer" >&2; exit 2; }
+
+# --- wordlist ---------------------------------------------------------------
+[[ -r $WORDLIST ]] || { echo "error: wordlist not found at $WORDLIST" >&2; exit 1; }
+
+# EFF ships "11111<TAB>abacus"; keep the word, drop the dice roll. Also skip
+# the few hyphenated entries (t-shirt, yo-yo...) so they can't blur into the
+# separator. Plain-list files (one word per line) work too.
+WORDS=()
+while IFS= read -r line || [[ -n $line ]]; do
+  word=${line##*[[:space:]]}
+  [[ $word =~ ^[a-z]+$ ]] && WORDS+=( "$word" )
+done < "$WORDLIST"
+
+# Don't let the suffix symbol collide with the separator (e.g. "...-retry-4"
+# reads like a fifth word). Drop the separator's chars from the symbol pool.
+# (Pure bash rather than `tr -d`, which would read a sep like "a-z" as a range.)
+if (( ${#sep} )); then
+  kept=''
+  for (( i = 0; i < ${#SYMBOLS}; i++ )); do
+    c=${SYMBOLS:i:1}
+    [[ $sep == *"$c"* ]] || kept+=$c
+  done
+  SYMBOLS=${kept:-'!@#$%'}
+fi
+
+pool=${#WORDS[@]}
+(( pool > 1 )) || { echo "error: wordlist at $WORDLIST looks empty" >&2; exit 1; }
+
+# --- uniform random int in [0, N) via rejection sampling --------------------
+rand_int() {
+  local bound=$1 limit n
+  (( bound > 0 )) || return 1
+  limit=$(( (4294967296 / bound) * bound ))   # largest multiple of bound <= 2^32
+  while :; do
+    n=$(od -An -N4 -tu4 < /dev/urandom | tr -d '[:space:]')
+    (( n < limit )) && break
+  done
+  printf '%s' $(( n % bound ))
+}
+
+# --- generate ---------------------------------------------------------------
+for (( p = 0; p < count; p++ )); do
+  picked=()
+  for (( i = 0; i < words; i++ )); do
+    picked+=( "${WORDS[$(rand_int "$pool")]}" )
+  done
+
+  if (( do_caps )); then
+    idx=$(rand_int "$words")
+    picked[idx]=$(tr '[:lower:]' '[:upper:]' <<< "${picked[idx]}")
+  fi
+
+  # join with separator (not via printf, where a "%" in sep is a format char)
+  out=${picked[0]}
+  for (( i = 1; i < words; i++ )); do
+    out+="$sep${picked[i]}"
+  done
+
+  if (( do_suffix )); then
+    out+="${SYMBOLS:$(rand_int ${#SYMBOLS}):1}$(rand_int 10)"
+  fi
+
+  printf '%s\n' "$out"
+done
+
+# --- entropy ----------------------------------------------------------------
+if (( verbose )); then
+  # bits = words*log2(pool) + log2(words) [which word is capped]
+  #      + log2(#symbols) + log2(10)
+  bits=$(awk -v w="$words" -v p="$pool" -v c="$do_caps" -v s="$do_suffix" \
+             -v ns="${#SYMBOLS}" 'BEGIN{
+      b = w * log(p)/log(2)
+      if (c && w > 1) b += log(w)/log(2)
+      if (s)          b += log(ns)/log(2) + log(10)/log(2)
+      printf "%.1f", b
+    }')
+  echo "~${bits} bits of entropy (${pool}-word pool, ${words} words)" >&2
+fi

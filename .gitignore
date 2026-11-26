@@ -55,6 +55,13 @@
 !.config/gh/
 !.config/gh/config.yml
 
+!.config/memorable-pass/
+!.config/memorable-pass/eff_large_wordlist.txt
+
+# ~/.bin is for tracked personal scripts (private/untracked ones live in ~/bin)
+!.bin/
+!.bin/**
+
 !.npmrc
 
 !Applications/
