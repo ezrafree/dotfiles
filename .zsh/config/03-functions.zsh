@@ -551,21 +551,22 @@ awake() {
   caffeinate -i -t $total "$@"
 }
 
-# stage a branch's full diff against a base branch and open it in VS Code for review
-# usage: $ branchreview [base] [repo-path]
-# usage: $ branchreview --done|-d [repo-path]
+# expose a branch's committed diff as unstaged changes in a separate review worktree
+# usage: branchreview [base] [repo-path]
+# usage: branchreview --done|-d [repo-path]
 branchreview() {
+  emulate -L zsh
+
   if [[ "$1" == "--done" || "$1" == "-d" ]]; then
     _branchreview_done "${@:2}"
     return
   fi
 
-  local base="${1:-main}"
-  local repo="${2:-.}"
-  local top git_dir state_file branch head merge_base
+  local base="${1:-main}" repo="${2:-.}"
+  local top git_dir common_dir state_dir branch head merge_base review review_git_dir root
 
-  if [[ -n "$GIT_DIR$GIT_WORK_TREE" ]]; then
-    echo "branchreview: GIT_DIR or GIT_WORK_TREE is set and would override the repo path (unset them first)" >&2
+  if [[ -n "$GIT_DIR$GIT_WORK_TREE$GIT_INDEX_FILE$GIT_COMMON_DIR" ]]; then
+    echo "branchreview: unset GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and GIT_COMMON_DIR first" >&2
     return 1
   fi
 
@@ -574,10 +575,11 @@ branchreview() {
     return 1
   }
   git_dir="$(git -C "$top" rev-parse --absolute-git-dir)" || return 1
-  state_file="$git_dir/branchreview"
+  common_dir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  state_dir="$common_dir/branchreview"
 
-  if [[ -e "$state_file" ]]; then
-    echo "branchreview: a review is already in progress in $top (run branchreview --done first)" >&2
+  if [[ -e "$state_dir" || -f "$git_dir/branchreview" ]]; then
+    echo "branchreview: a review is already in progress (run branchreview --done first)" >&2
     return 1
   fi
 
@@ -585,11 +587,6 @@ branchreview() {
     echo "branchreview: HEAD is detached in $top (check out the branch to review first)" >&2
     return 1
   }
-
-  if [[ -n "$(git -C "$top" status --porcelain --untracked-files=no)" ]]; then
-    echo "branchreview: $top has staged or unstaged changes (commit or stash them first)" >&2
-    return 1
-  fi
 
   if ! git -C "$top" rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
     echo "branchreview: base '$base' does not exist" >&2
@@ -612,32 +609,113 @@ branchreview() {
     return 1
   fi
 
-  if [[ -n "$(git -C "$top" ls-files --others --exclude-standard)" ]]; then
-    echo "branchreview: warning: untracked files will show up alongside the review diff" >&2
+  root="${BRANCHREVIEW_WORKTREE_ROOT:-$HOME/worktrees}/${top:t}"
+  root="${root:A}"
+  if [[ "$root$common_dir" == *$'\n'* ]]; then
+    echo "branchreview: review paths cannot contain newlines" >&2
+    return 1
   fi
+  command mkdir -p -- "$root" || return 1
+  command mkdir -- "$state_dir" || return 1
+  review="$(mktemp -d "$root/branchreview.XXXXXX")" || {
+    command rmdir -- "$state_dir"
+    return 1
+  }
 
-  print -rl -- "$branch" "$head" > "$state_file" || return 1
+  if ! git -C "$top" worktree add --quiet --detach "$review" "$head"; then
+    command rmdir -- "$review" "$state_dir"
+    return 1
+  fi
+  review_git_dir="$(git -C "$review" rev-parse --absolute-git-dir)" || return 1
+  print -rl -- "$review" "$head" "$merge_base" "$review_git_dir" > "$state_dir/state" || return 1
 
-  if ! git -C "$top" switch --quiet --detach; then
-    command rm -f -- "$state_file"
+  # Intent-to-add keeps new files in VS Code's Changes group and the combined diff.
+  if ! git -C "$review" reset --quiet --mixed -N "$merge_base"; then
+    echo "branchreview: setup failed; worktree retained at $review (run branchreview --done)" >&2
     return 1
   fi
 
-  if ! git -C "$top" reset --quiet --soft "$merge_base"; then
-    git -C "$top" switch --quiet "$branch" && command rm -f -- "$state_file"
+  echo "Reviewing '$branch' at ${head:0:8} against '$base' (merge-base ${merge_base:0:8})"
+  echo "Review worktree: $review"
+  git -C "$review" diff --shortstat
+  echo 'In Source Control, hover "Changes" and click "Open Changes" to see all files in one diff.'
+  echo "This is a committed snapshot. Make fixes in your original checkout; rerun after --done to refresh."
+  echo "When finished, close the review window and run: branchreview --done ${(q-)top}"
+
+  if ! code --new-window "$review"; then
+    echo "branchreview: VS Code failed to open; review retained at $review (run branchreview --done)" >&2
     return 1
   fi
-
-  code "$top"
-
-  echo "Reviewing '$branch' against '$base' (merge-base ${merge_base:0:8})"
-  git -C "$top" diff --cached --shortstat
-  echo "In Source Control, hover \"Staged Changes\" and click the \"Open Staged Changes\" button to see all files in one diff."
-  echo "When finished, run: branchreview --done${2:+ ${(q-)top}}"
 }
 
-# restore the branch saved by branchreview (called via `branchreview --done`)
 _branchreview_done() {
+  emulate -L zsh
+  local repo="${1:-.}"
+  local top git_dir common_dir state_dir review head merge_base review_git_dir current untracked
+  local -a state
+
+  if [[ -n "$GIT_DIR$GIT_WORK_TREE$GIT_INDEX_FILE$GIT_COMMON_DIR" ]]; then
+    echo "branchreview --done: unset GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and GIT_COMMON_DIR first" >&2
+    return 1
+  fi
+
+  top="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" || {
+    echo "branchreview --done: '$repo' is not inside a git work tree" >&2
+    return 1
+  }
+  git_dir="$(git -C "$top" rev-parse --absolute-git-dir)" || return 1
+  if [[ -f "$git_dir/branchreview" ]]; then
+    _branchreview_done_legacy "$top"
+    return
+  fi
+  common_dir="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)" || return 1
+  state_dir="$common_dir/branchreview"
+
+  if [[ ! -f "$state_dir/state" ]]; then
+    echo "branchreview --done: no review state found in $state_dir" >&2
+    return 1
+  fi
+
+  state=("${(@f)$(<"$state_dir/state")}")
+  review="${state[1]}" head="${state[2]}" merge_base="${state[3]}" review_git_dir="${state[4]}"
+  if (( ${#state} != 4 )) || [[ "$review" != /* || "$review_git_dir" != "$common_dir"/worktrees/* ]]; then
+    echo "branchreview --done: invalid state in $state_dir; nothing removed" >&2
+    return 1
+  fi
+  if [[ "$(git -C "$review" rev-parse --absolute-git-dir 2>/dev/null)" != "$review_git_dir" ]]; then
+    echo "branchreview --done: review worktree missing or replaced at $review; nothing removed" >&2
+    return 1
+  fi
+
+  current="$(git -C "$review" rev-parse HEAD)" || return 1
+  if git -C "$review" symbolic-ref --quiet HEAD >/dev/null || [[ "$current" != "$merge_base" && "$current" != "$head" ]]; then
+    echo "branchreview --done: review HEAD changed in $review; preserve your work before cleanup" >&2
+    return 1
+  fi
+
+  untracked="$(git -C "$review" ls-files --others)" || return 1
+  if [[ -n "$untracked" ]] || ! git -C "$review" diff --quiet --no-ext-diff --ignore-submodules=none "$head" --; then
+    echo "branchreview --done: review has edits or extra files (including ignored files) in $review" >&2
+    echo "Copy out anything you need and restore the reviewed snapshot before retrying; nothing removed." >&2
+    return 1
+  fi
+
+  if ! git -C "$review" diff --cached --quiet --no-ext-diff "$merge_base" -- &&
+     ! git -C "$review" diff --cached --quiet --no-ext-diff "$head" --; then
+    echo "branchreview --done: review has staging changes in $review; nothing removed" >&2
+    return 1
+  fi
+
+  # Staged restore clears intent-to-add on empty files; mixed reset can retain it.
+  git -C "$review" restore --source="$head" --staged -- :/ || return 1
+  git -C "$review" reset --quiet --soft "$head" || return 1
+  git -C "$top" worktree remove -- "$review" || return 1
+  command rm -- "$state_dir/state" && command rmdir -- "$state_dir" || return 1
+  echo "Removed review worktree $review"
+}
+
+# Finish reviews started by the original in-place implementation.
+_branchreview_done_legacy() {
   local repo="${1:-.}"
   local top git_dir state_file branch head current
   local -a state
