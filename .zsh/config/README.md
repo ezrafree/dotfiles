@@ -53,10 +53,3 @@ review edits, unexpected staging changes, new commits, and extra files
 (including ignored files). Copy out anything you need and restore the reviewed
 snapshot before retrying. Reviews started by the older in-place implementation
 can still be finished with `--done`.
-
-Run the integration tests from the dotfiles repository root (requires Python 3,
-Zsh, Git, and your configured Git author identity):
-
-```sh
-python3 .zsh/tests/test_branchreview.py
-```
