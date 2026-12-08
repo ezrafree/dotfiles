@@ -28,7 +28,7 @@ and untracked work, stays available for normal edits and commits.
 In Source Control, hover **Changes** and click **Open Changes** to review all
 files in one diff editor. New files use Git's intent-to-add state so they appear
 with the other unstaged changes. Review files are stored under
-`~/worktrees/<repo>/branchreview.XXXXXX`; set `BRANCHREVIEW_WORKTREE_ROOT` to
+`~/worktrees/<repo>/branchreview-<branch>`; set `BRANCHREVIEW_WORKTREE_ROOT` to
 choose a different root directory.
 
 Start a review from the repository you are working in:
@@ -48,8 +48,6 @@ branchreview --done
 ```
 
 Cleanup also works with an explicit repository path, or from the review
-worktree. Only one review per repository can be open at a time. Cleanup refuses
-review edits, unexpected staging changes, new commits, and extra files
-(including ignored files). Copy out anything you need and restore the reviewed
-snapshot before retrying. Reviews started by the older in-place implementation
-can still be finished with `--done`.
+worktree. Only one review per repository can be open at a time. The review
+worktree is read-only by design: cleanup force-removes it, discarding anything
+changed or created inside it.

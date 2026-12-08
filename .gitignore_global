@@ -1,3 +1,6 @@
+# global gitignore
+
+# macos
 .DS_Store
 .DS_Store?
 **/.DS_Store
@@ -12,6 +15,21 @@ Thumbs.db
 ehthumbs.db
 .dccache
 
+# xcode
+xcuserdata/
+
+# claude
 **/.claude/settings.local.json
 
+# open-webui
 .webui_secret_key
+
+# mythal
+/.mythal/
+/.workspace-state/
+/docs/
+/references/
+/queues/
+/specs/
+/mythal.yaml
+/workspace.yaml
