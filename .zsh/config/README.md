@@ -17,3 +17,37 @@ The following is the list of files in the `~/.zsh/` directory which are tracked.
    ├── 04-manpages.zsh
    └── README.md
 ```
+
+## Branch review
+
+`branchreview [base] [repo-path]` opens a snapshot of the current branch's
+committed changes since its merge base with `base` (default: `main`) in a
+separate VS Code window. The original checkout, including staged, unstaged,
+and untracked work, stays available for normal edits and commits.
+
+In Source Control, hover **Changes** and click **Open Changes** to review all
+files in one diff editor. New files use Git's intent-to-add state so they appear
+with the other unstaged changes. Review files are stored under
+`~/worktrees/<repo>/branchreview-<branch>`; set `BRANCHREVIEW_WORKTREE_ROOT` to
+choose a different root directory.
+
+Start a review from the repository you are working in:
+
+```sh
+branchreview
+```
+
+Make fixes in the original checkout. The review is a snapshot and does not
+refresh as you commit. Close the review window, finish the review, and start
+another to see newer commits.
+
+Remove the review worktree from the original checkout:
+
+```sh
+branchreview --done
+```
+
+Cleanup also works with an explicit repository path, or from the review
+worktree. Only one review per repository can be open at a time. The review
+worktree is read-only by design: cleanup force-removes it, discarding anything
+changed or created inside it.
