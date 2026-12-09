@@ -37,3 +37,10 @@ source $BREW_OPT/zsh-history-substring-search/share/zsh-history-substring-search
 
 # initialize the fast-syntax-highlighting plugin (must be last)
 source $BREW_OPT/zsh-fast-syntax-highlighting/share/zsh-fast-syntax-highlighting/fast-syntax-highlighting.plugin.zsh
+
+
+# >>> grok installer >>>
+export PATH="$HOME/.grok/bin:$PATH"
+fpath=(~/.grok/completions/zsh $fpath)
+autoload -Uz compinit && compinit -C
+# <<< grok installer <<<
