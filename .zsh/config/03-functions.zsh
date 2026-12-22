@@ -268,20 +268,57 @@ localip() {
   ipconfig getifaddr "$(route get default | awk '/interface: / {print $2}')"
 }
 
-# run `git pull` in each sub-directory repo; only prints repos that need attention
+# pull every clean repo in a directory; only prints repos that need a look.
+# if the checked-out branch is gone from the remote (merged and deleted, or the
+# default branch was renamed), switch to the remote's default branch first.
 pullall() {
-  local dir="${1:-.}" repo
+  local dir="${1:-.}" repo upstream default line
+  local -a repos=("$dir"/*/.git(N/:h))
+  local -i i=0
 
-  for repo in "$dir"/*(/); do
-    [[ -d "$repo/.git" ]] || continue
+  {
+    for repo in "${repos[@]}"; do
+      (( i++ ))
+      if [[ -t 2 ]]; then
+        line="[$i/${#repos}] ${repo:t}"
+        printf '\r\e[K%s' "${line[1,COLUMNS-1]}" >&2
+      fi
 
-    if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then
-      print -r -- "${repo:t}"
-      continue
-    fi
+      git -C "$repo" remote get-url origin &>/dev/null || continue  # local-only repo
 
-    git -C "$repo" pull --ff-only &>/dev/null || print -r -- "${repo:t} (pull failed)"
-  done
+      if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then
+        _pullall_report "${repo:t}"
+        continue
+      fi
+
+      # --prune drops origin/<branch> refs that were deleted on GitHub
+      if ! git -C "$repo" fetch --prune --quiet origin &>/dev/null; then
+        _pullall_report "${repo:t} (fetch failed)"
+        continue
+      fi
+
+      upstream="$(git -C "$repo" rev-parse --abbrev-ref '@{u}' 2>/dev/null)"
+      if [[ -z "$upstream" ]] || ! git -C "$repo" rev-parse --verify --quiet "refs/remotes/$upstream" &>/dev/null; then
+        git -C "$repo" remote set-head origin --auto &>/dev/null  # pick up a renamed default branch
+        default="$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD)"
+        default="${default#origin/}"
+        if [[ -z "$default" ]] || ! git -C "$repo" switch --quiet "$default" &>/dev/null; then
+          _pullall_report "${repo:t} (couldn't switch to ${default:-default branch})"
+          continue
+        fi
+      fi
+
+      git -C "$repo" merge --ff-only --quiet '@{u}' &>/dev/null || _pullall_report "${repo:t} (pull failed)"
+    done
+  } always {
+    [[ -t 2 ]] && printf '\r\e[K' >&2  # clear the progress line, even on Ctrl-C
+  }
+}
+
+# print a repo that needs a look, clearing pullall's progress line first
+_pullall_report() {
+  [[ -t 2 ]] && printf '\r\e[K' >&2
+  print -r -- "$1"
 }
 
 # touch a file but make the directory if it doesn't exist
