@@ -268,21 +268,19 @@ localip() {
   ipconfig getifaddr "$(route get default | awk '/interface: / {print $2}')"
 }
 
-# run `git pull` in each sub-directory if the repo is clean
+# run `git pull` in each sub-directory repo; only prints repos that need attention
 pullall() {
-  local dir="${1:-.}"
+  local dir="${1:-.}" repo
 
   for repo in "$dir"/*(/); do
     [[ -d "$repo/.git" ]] || continue
 
-    echo "==> ${repo:t}"
-
     if [[ -n "$(git -C "$repo" status --porcelain)" ]]; then
-      echo "Skipping: working tree has changes"
+      print -r -- "${repo:t}"
       continue
     fi
 
-    git -C "$repo" pull --ff-only
+    git -C "$repo" pull --ff-only &>/dev/null || print -r -- "${repo:t} (pull failed)"
   done
 }
 
