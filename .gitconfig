@@ -38,6 +38,8 @@
           *)  git worktree \"$@\" ;; \
       esac; }; f"
 
+  roadmap = "!git add -v ROADMAP.md && git commit -m 'docs(roadmap): update roadmap' -- ROADMAP.md && git pull --rebase && git push"
+
 [merge]
   tool = vscode
 [mergetool "vscode"]
