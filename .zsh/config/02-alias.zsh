@@ -15,9 +15,9 @@ alias cl='clear'
 alias cdc='cd; clear'
 
 # git convenience shortcuts
-alias pdev='git co dev && git pull'
-alias pmain='git co main && git pull'
-alias push='git pull && git push'
+alias pdev='git co dev && git pull --rebase'
+alias pmain='git co main && git pull --rebase'
+alias push='git pull --rebase && git push'
 alias gco='git branch | fzf | xargs git checkout'
 alias stash='git stash --include-untracked'
 alias logdiff='git log --full-diff -p'
